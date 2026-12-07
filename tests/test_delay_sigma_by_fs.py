@@ -57,7 +57,5 @@ def test_coarse_delay_residual_is_down_weighted_and_jacobian_tracks_it():
         sp, sm = state.copy(), state.copy()
         sp[k] += h
         sm[k] -= h
-        num[:, k] = (
-            _residual_function_free(sp, setups, meas) - _residual_function_free(sm, setups, meas)
-        ) / (2 * h)
+        num[:, k] = (_residual_function_free(sp, setups, meas) - _residual_function_free(sm, setups, meas)) / (2 * h)
     assert (np.abs(J - num) / np.maximum(np.abs(num), 1e-6)).max() < 1e-4

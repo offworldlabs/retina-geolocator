@@ -63,6 +63,7 @@ def _delay_scale(fs_hz) -> float:
         return 1.0
     return max(1.0, _REF_FS_HZ / float(fs_hz))
 
+
 # Per-component velocity bound for the solve, m/s.  Also clips the seed from
 # the association stage, whose own limit is on total speed and so can produce a
 # single component beyond this — least_squares raises on an infeasible x0.
