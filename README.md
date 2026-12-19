@@ -322,6 +322,7 @@ retina-geolocator/
 │   ├── baseline_geometry.py      # TX-RX baseline calculations
 │   ├── bistatic_models.py        # Physics models
 │   ├── config_loader.py          # Configuration loading
+│   ├── crosscheck.py             # Delay/Doppler cross-check: which nodes see one aircraft
 │   ├── initial_guess_single.py   # Initial guess (3D)
 │   ├── initial_guess_2d.py       # Initial guess (2D)
 │   ├── lm_solver_track.py        # LM solver (3D)
