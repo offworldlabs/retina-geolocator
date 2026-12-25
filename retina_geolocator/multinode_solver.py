@@ -51,6 +51,19 @@ from .Geometry import Geometry
 _SIGMA_DELAY_US = 0.1
 _SIGMA_DOPPLER_HZ = 2.0
 
+# Delay sigma scales with the node's range-bin width: _SIGMA_DELAY_US is the
+# sub-bin accuracy at the 2 MHz reference sample rate, so a 500 kHz node
+# (4x wider bins) gets 4x the sigma.  Nodes at or above the reference, and
+# configs without a sample rate, keep the reference sigma.
+_REF_FS_HZ = 2_000_000.0
+
+
+def _delay_scale(fs_hz) -> float:
+    if not fs_hz:
+        return 1.0
+    return max(1.0, _REF_FS_HZ / float(fs_hz))
+
+
 # Per-component velocity bound for the solve, m/s.  Also clips the seed from
 # the association stage, whose own limit is on total speed and so can produce a
 # single component beyond this — least_squares raises on an infeasible x0.
@@ -119,8 +132,10 @@ def _enu_km_to_lla(east_km, north_km, up_km, ref_lat, ref_lon, ref_alt_m):
 class NodeSetup:
     """Pre-computed geometry for a single node used by the solver."""
 
-    def __init__(self, node_id, rx_enu_km, tx_enu_km, fc_hz):
+    def __init__(self, node_id, rx_enu_km, tx_enu_km, fc_hz, fs_hz=None):
         self.node_id = node_id
+        self.delay_scale = _delay_scale(fs_hz)
+        self.inv_sigma_delay = 1.0 / (_SIGMA_DELAY_US * self.delay_scale)
         # Store as plain tuples so the inner loops use fast Python attribute access
         # without numpy array creation overhead on every residual evaluation.
         self.rx_enu = tuple(rx_enu_km)
@@ -205,7 +220,7 @@ def _residual_function(state, node_setups, measurements, z_fixed_km):
         pred_doppler = ns.K_doppler * (v_tx + v_rx)
 
         weight = m.weight if m.weight is not None else snr_weight(m.snr)
-        residuals.append((m.delay_us - pred_delay) * weight / _SIGMA_DELAY_US)
+        residuals.append((m.delay_us - pred_delay) * weight * ns.inv_sigma_delay)
         residuals.append((m.doppler_hz - pred_doppler) * weight / _SIGMA_DOPPLER_HZ)
 
     return np.array(residuals, dtype=np.float64)
@@ -262,7 +277,7 @@ def _jacobian_function(state, node_setups, measurements, z_fixed_km):
         v_rx = vx * urx0 + vy * urx1 + vz * urx2
 
         w = m.weight if m.weight is not None else snr_weight(m.snr)
-        wd = w / _SIGMA_DELAY_US
+        wd = w * ns.inv_sigma_delay
         wf = w / _SIGMA_DOPPLER_HZ
         K = ns.K_doppler
 
@@ -327,7 +342,7 @@ def _residual_function_free(state, node_setups, measurements):
         pred_doppler = ns.K_doppler * (v_tx + v_rx)
 
         weight = m.weight if m.weight is not None else snr_weight(m.snr)
-        residuals.append((m.delay_us - pred_delay) * weight / _SIGMA_DELAY_US)
+        residuals.append((m.delay_us - pred_delay) * weight * ns.inv_sigma_delay)
         residuals.append((m.doppler_hz - pred_doppler) * weight / _SIGMA_DOPPLER_HZ)
 
     return np.array(residuals, dtype=np.float64)
@@ -380,7 +395,7 @@ def _jacobian_function_free(state, node_setups, measurements):
         v_rx = vx * urx0 + vy * urx1 + vz * urx2
 
         w = m.weight if m.weight is not None else snr_weight(m.snr)
-        wd = w / _SIGMA_DELAY_US
+        wd = w * ns.inv_sigma_delay
         wf = w / _SIGMA_DOPPLER_HZ
         K = ns.K_doppler
 
@@ -451,7 +466,7 @@ def _cv_residuals(state, node_setups, epochs, return_jac=False):
             v_rx = vx * urx0 + vy * urx1 + vz * urx2
             pred_doppler = ns.K_doppler * (v_tx + v_rx)
 
-            inv_sd = 1.0 / m.sigma_delay
+            inv_sd = 1.0 / (m.sigma_delay * ns.delay_scale)
             inv_sf = 1.0 / m.sigma_doppler
             res.append((m.delay_us - pred_delay) * inv_sd)
             res.append((m.doppler_hz - pred_doppler) * inv_sf)
@@ -595,6 +610,7 @@ def fit_constant_velocity(fit_input, node_configs, *, fix_altitude=False):
                 rx_enu,
                 tx_enu,
                 cfg.get("fc_hz", cfg.get("FC", 195e6)),
+                cfg.get("fs_hz", cfg.get("Fs")),
             )
 
     # Epoch times are relative to the first, so dt=0 at the state's reference
@@ -811,7 +827,7 @@ def solve_multinode(solver_input, node_configs, free_altitude=False):
             ref_alt_m,
         )
         fc_hz = cfg.get("fc_hz", cfg.get("FC", 195e6))
-        node_setups[nid] = NodeSetup(nid, rx_enu, tx_enu, fc_hz)
+        node_setups[nid] = NodeSetup(nid, rx_enu, tx_enu, fc_hz, cfg.get("fs_hz", cfg.get("Fs")))
 
     # Build measurement objects
     measurements = []
